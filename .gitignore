@@ -1,0 +1,9 @@
+pys60/cert/
+pys60/build/
+pys60/dist/
+brag-output/
+native/out*/
+native/build.log
+*.pyc
+*.pem
+*.key
