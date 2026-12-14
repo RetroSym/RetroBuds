@@ -1,0 +1,19 @@
+NAME RBUD
+#include <eikon.rh>
+#include <eikon.rsg>
+#include <avkon.rh>
+#include <avkon.rsg>
+#include <appinfo.rh>
+
+RESOURCE RSS_SIGNATURE { }
+RESOURCE TBUF r_default_document_name { buf = ""; }
+
+RESOURCE EIK_APP_INFO
+    {
+    }
+
+RESOURCE LOCALISABLE_APP_INFO r_rb808_localisable_app_info
+    {
+    short_caption = "Buds Manager";
+    caption_and_icon = CAPTION_AND_ICON_INFO { caption = "Galaxy Buds Manager"; number_of_icons = 1; icon_file = "\\resource\\apps\\retrobuds808_aif.mif"; };
+    }

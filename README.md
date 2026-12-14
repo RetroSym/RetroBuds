@@ -8,11 +8,16 @@ Galaxy Buds2 Pro client for Nokia S60 phones, written in Python for S60 with a s
 |---|---|
 | Nokia N79 | Tested on hardware |
 | Nokia N82 (FP1) | Supported (separate native module build) |
-| Nokia 808 PureView | **Untested on hardware.** The touch UI is written for its 360x640 screen only. |
-| PyS60 2.0 build (`GalaxyBudsManager_pys60_2.sis`) | **Untested on hardware** |
+| Nokia 808 PureView | **Tested on hardware.** Use the native build `RetroBuds-808` (full 360x640 screen, no Python needed). The PyS60 2.0 build also works but Belle runs it in a 360x480 window. |
+| PyS60 2.0 build (`GalaxyBudsManager_pys60_2.sis`) | Tested on the 808 (v0.9.2 to 0.10); 0.11.1 not re-run on hardware |
+
+## Native Nokia 808 app
+
+`native808/` is a C++ (Avkon) rewrite for the Nokia 808 only: full 360x640 screen (the PyS60 runtime gets a scaled 360x480 window on Belle), same pages and Galaxy Buds protocol, no Python runtime. UID 0xE7A3D50B. It reads the same `C:\Data\retrobuds.cfg`; do not run it together with the PyS60 app (one RFCOMM link to the buds). Build: `sh native808/build.sh`. Tested on a real 808 with Galaxy Buds2 Pro: connect, noise control, EQ page, touch controls, hold actions and hold cycles (read back from the buds), Exit.
 
 ## Features
 
+- v0.10: redesigned touch UI (rounded cards, tap-any-mode ANC / Off / Ambient selector, toggle rows). First run shows a pairing guide: pair the buds in the phone Bluetooth settings, come back, and the app finds them in the phone Bluetooth list (`btscan.paired()`) and connects by itself.
 - Battery level (left, right, case) shown as rings on the Home page
 - Noise control: ANC, Ambient, Off (tap the dial to cycle ANC > Ambient > Off)
 - Equalizer presets: Balanced, Bass boost, Smooth, Dynamic, Clear, Treble boost
@@ -20,7 +25,7 @@ Galaxy Buds2 Pro client for Nokia S60 phones, written in Python for S60 with a s
 - Find my earbuds (ring on/off)
 - Pairing from the phone through a native `btscan` module (inquiry scan and pair), with a manual address fallback
 
-Three pages, shown as dots at the bottom:
+The PyS60 app has five pages (dots at the bottom): Home, Sound, Touch controls (gestures, hold actions, call gestures), Settings (hold cycles, voice detect duration, seamless connection, sound sync) and Find my earbuds. The older three-page layout:
 
 | Page | Contents |
 |---|---|
@@ -36,7 +41,7 @@ Menu (Options, and the header overflow on touch): Connect, Refresh battery, Set 
 
 ## Install
 
-Grab the `.sis` files from the [releases page](https://github.com/manojanasuri16/RetroBuds/releases). Version in source: 0.9.1.
+Grab the `.sis` files from the [releases page](https://github.com/manojanasuri16/RetroBuds/releases). Versions: PyS60 app 0.11.1, native 808 app 0.1.3.
 
 - Standard build (`pys60/build_sis.sh`, `GalaxyBudsManager.sis` in `pys60/dist/`): needs the **Python for S60 1.4.5** runtime. Used on N79/N82.
 - PyS60 2.0 build (`RUNTIME=2.0`, `GalaxyBudsManager_pys60_2.sis`): needs the **PyS60 2.0** runtime and the touch events it provides. Untested on hardware.

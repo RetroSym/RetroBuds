@@ -1,0 +1,4 @@
+#ifndef RETROBUDS808_HRH
+#define RETROBUDS808_HRH
+#define RB_VERSION "0.1.3"
+#endif

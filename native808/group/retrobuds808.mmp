@@ -1,0 +1,29 @@
+// RetroBuds 808: native Galaxy Buds client for Nokia 808 Belle (full screen), built with the S60 3.2 SDK. UID 0xE7A3D50B.
+TARGET          retrobuds808.exe
+TARGETTYPE      exe
+UID             0x100039CE 0xE7A3D50B
+SECUREID        0xE7A3D50B
+VENDORID        0
+CAPABILITY      NetworkServices LocalServices ReadUserData WriteUserData UserEnvironment
+EPOCSTACKSIZE   0x10000
+EPOCHEAPSIZE    0x20000 0x800000
+
+SOURCEPATH      ..\src
+SOURCE          app.cpp view.cpp buds.cpp
+
+SOURCEPATH      ..\data
+START RESOURCE  retrobuds808.rss
+HEADER
+TARGETPATH      \resource\apps
+END
+START RESOURCE  retrobuds808_reg.rss
+TARGETPATH      \private\10003a3f\import\apps
+END
+
+USERINCLUDE     ..\src
+SYSTEMINCLUDE   \epoc32\include
+SYSTEMINCLUDE   \epoc32\include\stdapis
+
+LIBRARY         euser.lib apparc.lib cone.lib eikcore.lib eikcoctl.lib eikctl.lib eikdlg.lib
+LIBRARY         avkon.lib ws32.lib apgrfx.lib fbscli.lib bitgdi.lib gdi.lib efsrv.lib bafl.lib
+LIBRARY         esock.lib insock.lib bluetooth.lib btdevice.lib btmanclient.lib

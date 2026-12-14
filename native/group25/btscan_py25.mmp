@@ -3,7 +3,7 @@
 TARGET          kf_btscan.pyd
 TARGETTYPE      dll
 UID             0x1000008d 0xE7A3D5FD
-CAPABILITY      LocalServices NetworkServices ReadUserData WriteUserData UserEnvironment Location
+CAPABILITY      LocalServices NetworkServices ReadUserData WriteUserData UserEnvironment
 VENDORID        0
 EPOCALLOWDLLDATA
 

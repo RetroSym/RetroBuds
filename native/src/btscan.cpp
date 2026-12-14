@@ -247,10 +247,82 @@ static PyObject* btscan_unpair(PyObject* /*self*/, PyObject* args)
     return Py_BuildValue("i", err);
 }
 
+
+// Active object that waits for CBTRegistryResponse inside a nested scheduler loop.
+class CRegWait : public CActive
+{
+public:
+    CRegWait() : CActive(EPriorityStandard) { CActiveScheduler::Add(this); }
+    ~CRegWait() { Cancel(); }
+    void Go(CBTRegistryResponse* aResp)
+    {
+        aResp->Start(iStatus);
+        SetActive();
+        iWait.Start();
+    }
+    void RunL() { iWait.AsyncStop(); }
+    void DoCancel() {}
+    CActiveSchedulerWait iWait;
+};
+
+// btscan.paired() -> [(addr, name u"")] of devices in the phone's Bluetooth registry, [] on error
+static PyObject* btscan_paired(PyObject* /*self*/, PyObject* /*args*/)
+{
+    PyObject* list = PyList_New(0);
+    if (!list) return NULL;
+    RBTRegServ rs;
+    RBTRegistry reg;
+    TInt err = rs.Connect();
+    if (err == KErrNone) err = reg.Open(rs);
+    if (err != KErrNone) { reg.Close(); rs.Close(); return list; }
+    TBTRegistrySearch se;
+    se.FindAll();
+    TRequestStatus st;
+    reg.CreateView(se, st);
+    User::WaitForRequest(st);
+    if (st.Int() >= 0) {
+        CBTRegistryResponse* resp = NULL;
+        TRAPD(e, resp = CBTRegistryResponse::NewL(reg));
+        if (e == KErrNone && resp) {
+            CRegWait* w = new CRegWait;
+            if (w) {
+                w->Go(resp);
+                RBTDeviceArray& arr = resp->Results();
+                for (TInt i = 0; i < arr.Count(); i++) {
+                    CBTDevice* d = arr[i];
+                    TBuf<14> hex;
+                    d->BDAddr().GetReadable(hex);
+                    char a[18];
+                    for (int k = 0; k < 6; k++) {
+                        a[k * 3] = (char)hex[k * 2];
+                        a[k * 3 + 1] = (char)hex[k * 2 + 1];
+                        a[k * 3 + 2] = ':';
+                    }
+                    a[17] = 0;
+                    TBuf<64> nm;
+                    nm.Copy(d->FriendlyName().Left(60));
+                    if (nm.Length() == 0 && d->IsValidDeviceName()) nm.Copy(d->DeviceName().Left(60));
+                    int cod = 0;
+                    if (d->IsValidDeviceClass()) cod = (int)d->DeviceClass().DeviceClass();
+                    PyObject* t = Py_BuildValue("(su#i)", a, (const char*)nm.Ptr(), nm.Length(), cod);
+                    if (t) { PyList_Append(list, t); Py_DECREF(t); }
+                }
+                delete w;
+            }
+            delete resp;
+        }
+        reg.CloseView();
+    }
+    reg.Close();
+    rs.Close();
+    return list;
+}
+
 static const PyMethodDef btscan_methods[] = {
     {"scan", (PyCFunction)btscan_scan, METH_VARARGS, "scan(timeout_seconds=12) -> [(addr, name, cod)]"},
     {"pair", (PyCFunction)btscan_pair, METH_VARARGS, "pair(addr, channel=20, timeout_seconds=40) -> error code"},
     {"is_paired", (PyCFunction)btscan_is_paired, METH_VARARGS, "is_paired(addr) -> 1/0/neg err"},
+    {"paired", (PyCFunction)btscan_paired, METH_NOARGS, "paired() -> [(addr, name)]"},
     {"unpair", (PyCFunction)btscan_unpair, METH_VARARGS, "unpair(addr) -> err"},
     {NULL, NULL, 0, NULL}
 };

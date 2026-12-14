@@ -12,7 +12,7 @@ try:
 except:
     set_security = None
 
-VERSION = u"0.9.1"
+VERSION = u"0.11.1"
 LOG = "E:\\retrobuds_log.txt"
 
 MSG_STATUS = 96
@@ -24,6 +24,7 @@ MSG_FIND_ON = 160
 MSG_FIND_OFF = 161
 
 NC_NAMES = [u"Off", u"Noise cancelling", u"Ambient sound", u"Adaptive"]
+EQ_SUBS = [u"Default", u"Deep lows", u"Soft highs", u"Punchy", u"Vocals", u"Bright"]
 EQ_NAMES = [u"Balanced", u"Bass boost", u"Smooth", u"Dynamic", u"Clear", u"Treble boost"]
 import imp
 btscan = None
@@ -56,12 +57,22 @@ try:
         TOUCH = 1
 except:
     pass
+DEBUG_EV = 0
 CFG = "C:\\Data\\retrobuds.cfg"
 MSG_VOICE = 122
 MSG_SEAMLESS = 175
 MSG_DTAP = 149
 MSG_AMPLIFY = 126
 MSG_LOCK = 144
+MSG_TOUCHOPT = 146
+MSG_HOLD_CYCLE = 121
+MSG_NR_LEVEL = 131
+MSG_AMB_VOL = 132
+MSG_VDUR = 123
+MSG_ANC1 = 111
+MSG_CALLPATH = 110
+MSG_SIDETONE = 139
+MSG_SYNC = 133
 
 
 def log(m):
@@ -131,7 +142,7 @@ class Buds:
         self.secure = 0
         self.not_paired = 0
         self.load_cfg()
-        self.info = {"l": -1, "r": -1, "c": -1, "nc": -1, "eq": -1}
+        self.info = {"l": -1, "r": -1, "c": -1, "nc": -1, "eq": -1, "ver": 0, "tb": -1}
 
     def load_cfg(self):
         try:
@@ -162,9 +173,8 @@ class Buds:
         except:
             return 1
         log("is_paired %s" % str(r))
-        if r < 0:
-            return 1
-        return r
+        # Belle registry can report 0 for buds that are paired; try the connect anyway
+        return 1
 
     def connected(self):
         return self.s is not None
@@ -272,6 +282,37 @@ class Buds:
             return
         self.handle(d)
 
+    def parse_ext(self, pl):
+        # Buds2 Pro extended status layout (GalaxyBudsClient ExtendedStatusUpdateDecoder)
+        i = self.info
+        n = len(pl)
+        i["sync"] = ord(pl[8]) == 1
+        i["eq"] = ord(pl[9])
+        i["tb"] = ord(pl[10])
+        i["optl"] = (ord(pl[11]) >> 4) & 15
+        i["optr"] = ord(pl[11]) & 15
+        i["nc"] = ord(pl[12])
+        if n > 19:
+            i["seam"] = ord(pl[19]) == 0
+        if n > 21:
+            b = ord(pl[21])
+            i["cycr"] = b & 7
+            i["cycl"] = (b >> 4) & 7
+        if n > 24:
+            i["amb"] = ord(pl[23])
+            i["nrl"] = ord(pl[24])
+        if n > 28:
+            i["voice"] = ord(pl[26]) == 1
+            i["vdur"] = ord(pl[27])
+            i["anc1"] = ord(pl[28]) == 1
+        if n > 33:
+            i["dtap"] = ord(pl[32]) == 1
+            i["side"] = ord(pl[33]) == 1
+        if n > 34:
+            i["callp"] = ord(pl[34]) == 0
+        i["ver"] = i["ver"] + 1
+        log("ext tb=%d nc=%d eq=%d amb=%s nrl=%s" % (i["tb"], i["nc"], i["eq"], str(i.get("amb")), str(i.get("nrl"))))
+
     def handle(self, d):
         h = ""
         for c in d[:70]:
@@ -284,8 +325,7 @@ class Buds:
                 self.info["r"] = ord(pl[3])
                 self.info["c"] = ord(pl[7])
                 if mid == MSG_EXT and len(pl) > 12:
-                    self.info["eq"] = ord(pl[11])
-                    self.info["nc"] = ord(pl[12])
+                    self.parse_ext(pl)
             elif mid == 119 and len(pl) >= 1:
                 self.info["nc"] = ord(pl[0])
 
@@ -296,21 +336,67 @@ FG = (240, 245, 243)
 SUB = (134, 149, 143)
 ACC = (47, 214, 163)
 ONACC = (0, 19, 13)
-CARD = (15, 23, 20)
+CARD = (27, 30, 33)
 LINE = (29, 40, 36)
-OFF = (38, 51, 46)
+OFF = (52, 57, 60)
 HEAD = BG
 CHIPS = [1, 0, 2]
 CHIP_NAMES = [u"ANC", u"Off", u"Ambient"]
 NC_NEXT = {1: 2, 2: 0, 0: 1}
-PAGE_TITLES = [u"Galaxy Buds2 Pro", u"Sound", u"Find my earbuds"]
+PAGE_TITLES = [u"Galaxy Buds2 Pro", u"Sound", u"Touch controls", u"Settings", u"Find my earbuds"]
+NP = 5
+LIST_PAGES = (2, 3)
 GREEN = (60, 200, 110)
 AMBER = (240, 180, 40)
 RED = (230, 70, 70)
 GREY = SUB
 WHITE = FG
-PILLS = [("touch", u"Touch controls"), ("seamless", u"Seamless"), ("dtap", u"Double tap")]
-TOGGLES = [("voice", u"Voice detect"), ("amp", u"Amplify ambient")]
+HOME_ITEMS = [("c", "nrl", u"Noise reduction", None), ("c", "amb", u"Ambient sound level", None), ("t", "voice", u"Voice detect", None)]
+TOUCH_ITEMS = [("h", None, u"GESTURES", None),
+               ("t", "touch", u"Touch controls", u"Master switch"),
+               ("t", "tap", u"Single tap", u"Play / pause"),
+               ("t", "dbl", u"Double tap", u"Next track"),
+               ("t", "tpl", u"Triple tap", u"Previous track"),
+               ("t", "hold", u"Touch and hold", u"Uses the action below"),
+               ("h", None, u"TOUCH AND HOLD ACTION", None),
+               ("c", "optl", u"Left earbud", None),
+               ("c", "optr", u"Right earbud", None),
+               ("h", None, u"DURING CALLS", None),
+               ("t", "dcall", u"Double tap", u"Answer / end call"),
+               ("t", "hcall", u"Touch and hold", u"Reject call"),
+               ("h", None, u"EARBUD EDGE", None),
+               ("t", "dtap", u"Double tap edge", u"Volume up / down")]
+SET_ITEMS = [("h", None, u"NOISE CONTROL", None),
+             ("c", "cycl", u"Hold cycles, left", None),
+             ("c", "cycr", u"Hold cycles, right", None),
+             ("t", "anc1", u"Works with one earbud", None),
+             ("c", "vdur", u"Voice detect ends after", None),
+             ("h", None, u"CONNECTION", None),
+             ("t", "seamless", u"Seamless connection", None),
+             ("t", "callp", u"Switch audio in calls", None),
+             ("h", None, u"SOUND", None),
+             ("t", "sync", u"Adjust sound sync", None)]
+EQ_ITEMS = [("t", "amp", u"Amplify ambient sound", None), ("t", "side", u"Hear own voice in calls", None)]
+CHOICES = {"nrl": (u"Noise reduction", [u"Low", u"High"]),
+           "amb": (u"Ambient sound level", [u"Level 1", u"Level 2", u"Level 3", u"Level 4"]),
+           "vdur": (u"Voice detect ends after", [u"5 seconds", u"10 seconds", u"15 seconds"]),
+           "optl": (u"Hold action: left", [u"Voice assistant", u"Noise control", u"Volume", u"Spotify"]),
+           "optr": (u"Hold action: right", [u"Voice assistant", u"Noise control", u"Volume", u"Spotify"]),
+           "cycl": (u"Hold cycles: left", [u"ANC, Off", u"ANC, Ambient", u"Ambient, Off"]),
+           "cycr": (u"Hold cycles: right", [u"ANC, Off", u"ANC, Ambient", u"Ambient, Off"])}
+# value list index -> wire value
+OPT_WIRE = [1, 2, 3, 4]
+CYC_WIRE = [[1, 0, 1], [1, 1, 0], [0, 1, 1]]
+PAGE_ITEMS = {0: HOME_ITEMS, 2: TOUCH_ITEMS, 3: SET_ITEMS}
+
+
+def acts(page):
+    # the rows a key press can land on (section headers skipped)
+    out = []
+    for it in PAGE_ITEMS[page]:
+        if it[0] != "h":
+            out.append(it)
+    return out
 # pointer events (PyS60 1.9.3+ / 2.0 only; None on 1.4.5)
 K_DOWN = getattr(key_codes, "EButton1Down", None)
 K_UP = getattr(key_codes, "EButton1Up", None)
@@ -337,15 +423,21 @@ class App:
         self.found_once = 0
         self.dead = 0
         self.busy = 0
+        self.guide = 0
+        self.lastsize = None
         self.timer = e32.Ao_timer()
         self.ctimer = e32.Ao_timer()
-        self.flags = {"touch": 1, "voice": 0, "seamless": 1, "dtap": 1, "amp": 0}
-        self.rows = [("noise", u"Noise control", 0), ("eq", u"Equalizer", 0),
-                     ("touch", u"Touch controls", 0), ("voice", u"Voice detect", 0),
-                     ("seamless", u"Seamless connection", 0), ("dtap", u"Double tap earbud edge", 0),
-                     ("amp", u"Amplify ambient sound", 0), ("find", u"Find my earbuds", 0)]
+        self.flags = {"touch": 1, "tap": 1, "dbl": 1, "tpl": 1, "hold": 1, "dcall": 1, "hcall": 1,
+                      "voice": 0, "seamless": 1, "dtap": 1, "amp": 0, "anc1": 0, "callp": 1,
+                      "side": 0, "sync": 0}
+        self.vals = {"nrl": 0, "amb": 0, "vdur": 1, "optl": 1, "optr": 1, "cycl": 0, "cycr": 0}
+        self.known = {}
+        self.scroll = [0, 0, 0, 0, 0]
+        self.sver = -1
+        self.dragged = 0
+        self.lasty = 0
         appuifw.app.title = u"Galaxy Buds Manager"
-        appuifw.app.screen = "normal"
+        appuifw.app.screen = "large"
         self.canvas = None
         try:
             self.canvas = appuifw.Canvas(redraw_callback=self.redraw, event_callback=self.on_event, resize_callback=self.on_resize)
@@ -355,7 +447,7 @@ class App:
             except:
                 self.canvas = appuifw.Canvas(redraw_callback=self.redraw)
         appuifw.app.body = self.canvas
-        self.img = graphics.Image.new(self.canvas.size)
+        self.img = graphics.Image.new(self.csize())
         appuifw.app.exit_key_handler = self.quit
         appuifw.app.menu = [
             (u"Connect", self.connect),
@@ -370,11 +462,7 @@ class App:
             noise = []
             for k in range(3):
                 noise.append((CHIP_NAMES[k], lambda s=self, k=k: s.set_noise(k)))
-            ctl = []
-            for i in range(1, len(self.rows)):
-                ctl.append((self.rows[i][1], lambda s=self, i=i: s.touch_row(i)))
-            appuifw.app.menu = [(u"Noise control", tuple(noise)),
-                                (u"Controls", tuple(ctl))] + appuifw.app.menu
+            appuifw.app.menu = [(u"Noise control", tuple(noise))] + appuifw.app.menu
         c = self.canvas
         c.bind(key_codes.EKeyUpArrow, lambda: self.key_move(-1))
         c.bind(key_codes.EKeyDownArrow, lambda: self.key_move(1))
@@ -382,12 +470,29 @@ class App:
         c.bind(key_codes.EKeyRightArrow, lambda: self.key_side(1))
         c.bind(key_codes.EKeySelect, self.key_sel)
 
+    def csize(self):
+        # Belle reports a canvas shorter than the pane; use the pane minus the softkey bar
+        w, h = self.canvas.size
+        try:
+            lw, lh = appuifw.app.layout(appuifw.EMainPane)[0]
+            pass
+        except:
+            pass
+        return (w, h)
+
     # ---- drawing helpers (all sizes derive from the canvas size) ----
     def fs(self, n):
         return max(9, int(n * self.W / 240.0))
 
-    def tw(self, t, size):
-        return len(t) * size * 6 / 10
+    def tw(self, t, size, bold=0):
+        fl = 0
+        if bold:
+            fl = graphics.FONT_BOLD
+        try:
+            m = self.img.measure_text(t, font=(None, size, fl))
+            return m[1]
+        except:
+            return len(t) * size * 6 / 10
 
     def text(self, x, y, t, col, size, bold=0):
         fl = 0
@@ -399,7 +504,7 @@ class App:
             self.img.text((x, y), t, fill=col)
 
     def ctext(self, x1, x2, y, t, col, size, bold=0):
-        self.text((x1 + x2) / 2 - self.tw(t, size) / 2, y, t, col, size, bold)
+        self.text((x1 + x2) / 2 - self.tw(t, size, bold) / 2, y, t, col, size, bold)
 
     def hit(self, x1, y1, x2, y2, fn):
         self.hits.append((x1, y1, x2, y2, fn))
@@ -423,16 +528,22 @@ class App:
         if flip:
             s = -1
         rx = int(r * 0.34)
-        ry = int(r * 0.42)
-        im.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=(233, 233, 238))
-        ix = cx + s * int(rx * 0.6)
-        im.ellipse((ix - rx / 2, cy - ry / 2 - ry / 4, ix + rx / 2, cy + ry / 4), fill=(154, 160, 173))
+        ry = int(r * 0.40)
+        y0 = cy - int(r * 0.42)
+        im.ellipse((cx - rx, y0, cx + rx, y0 + ry * 2), fill=(233, 233, 238))
+        ix = cx + s * int(rx * 0.35)
+        im.ellipse((ix - rx / 2, y0 + ry / 2, ix + rx / 2, y0 + ry / 2 + ry), fill=(154, 160, 173))
         sw = max(2, rx / 3)
-        im.rectangle((cx - sw, cy + ry - 2, cx + sw, cy + ry + ry / 2), fill=(233, 233, 238))
+        im.rectangle((cx - sw, y0 + ry * 2 - 3, cx + sw, y0 + ry * 2 + int(r * 0.3)), fill=(233, 233, 238))
 
     def redraw(self, rect=None):
-        if self.img.size != self.canvas.size:
-            self.img = graphics.Image.new(self.canvas.size)
+        try:
+            self.sync()
+        except:
+            import sys
+            log("sync err %s" % str(sys.exc_info()[1]))
+        if self.img.size != self.csize():
+            self.img = graphics.Image.new(self.csize())
         self.paint()
         self.canvas.blit(self.img)
 
@@ -440,7 +551,10 @@ class App:
         self.redraw()
 
     def paint(self):
-        self.W, self.H = self.canvas.size
+        self.W, self.H = self.csize()
+        if (self.W, self.H) != self.lastsize:
+            self.lastsize = (self.W, self.H)
+            log("canvas %s layout %s" % (str(self.lastsize), str(appuifw.app.layout(appuifw.EMainPane))))
         self.hits = []
         if self.pick:
             self.paint_pick()
@@ -453,22 +567,36 @@ class App:
         dh = max(14, int(H * 0.05))
         self.hh = hh
         self.dh = dh
-        self.paint_header(hh)
+        if self.guide:
+            self.paint_guide(hh, H)
+            im.rectangle((0, 0, W, hh), fill=BG)
+            self.paint_header(hh)
+            return
         if self.page == 0:
             self.paint_home(hh, H - dh)
         elif self.page == 1:
             self.paint_sound(hh, H - dh)
+        elif self.page == 2 or self.page == 3:
+            self.paint_list(self.page, hh, H - dh)
         else:
             self.paint_find(hh, H - dh)
-        self.paint_dots(H - dh, dh)
         if self.msg and self.page != 0:
             self.ctext(0, W, H - dh - 4, self.msg, AMBER, self.fs(11))
+        im.rectangle((0, 0, W, hh), fill=BG)
+        im.rectangle((0, H - dh, W, H), fill=BG)
+        self.paint_header(hh)
+        self.paint_dots(H - dh, dh)
+
+    def title(self):
+        if self.guide:
+            return u"Set up your buds"
+        return PAGE_TITLES[self.page]
 
     def paint_header(self, hh):
         im = self.img
         W = self.W
         pad = int(W * 0.04)
-        self.text(pad, hh / 2 + self.fs(15) / 3, PAGE_TITLES[self.page], FG, self.fs(15), 1)
+        self.text(pad, hh / 2 + self.fs(15) / 3, self.title(), FG, self.fs(15), 1)
         col = RED
         if self.b.connected():
             col = GREEN
@@ -487,21 +615,158 @@ class App:
         im = self.img
         W = self.W
         r = max(3, dh / 6)
-        for k in range(3):
-            cx = W / 2 + (k - 1) * r * 5
+        for k in range(NP):
+            cx = W / 2 + (k - 2) * r * 5
             col = OFF
             if k == self.page:
                 col = ACC
             im.ellipse((cx - r, y0 + dh / 2 - r, cx + r, y0 + dh / 2 + r), fill=col)
             self.hit(cx - r * 2, y0 - dh, cx + r * 2, self.H, lambda s=self, k=k: s.goto(k))
 
+    def rr(self, x1, y1, x2, y2, r, fill, hl=0):
+        im = self.img
+        x1 = int(x1)
+        y1 = int(y1)
+        x2 = int(x2)
+        y2 = int(y2)
+        r = int(r)
+        if r * 2 > y2 - y1:
+            r = (y2 - y1) / 2
+        if hl:
+            self.rr(x1 - 2, y1 - 2, x2 + 2, y2 + 2, r + 2, FG)
+        im.rectangle((x1 + r, y1, x2 - r, y2), fill=fill)
+        im.rectangle((x1, y1 + r, x2, y2 - r), fill=fill)
+        im.ellipse((x1, y1, x1 + 2 * r, y1 + 2 * r), fill=fill)
+        im.ellipse((x2 - 2 * r, y1, x2, y1 + 2 * r), fill=fill)
+        im.ellipse((x1, y2 - 2 * r, x1 + 2 * r, y2), fill=fill)
+        im.ellipse((x2 - 2 * r, y2 - 2 * r, x2, y2), fill=fill)
+
+    def glyph(self, k, cx, cy, R, col, bg):
+        # head and shoulders; ANC adds a ring, Ambient adds dots
+        im = self.img
+        im.ellipse((cx - R * 0.26, cy - R * 0.42, cx + R * 0.26, cy + R * 0.10), fill=col)
+        im.ellipse((cx - R * 0.46, cy + R * 0.18, cx + R * 0.46, cy + R * 0.80), fill=col)
+        if k == 0:
+            rr_ = R * 0.9
+            im.ellipse((cx - rr_, cy - rr_, cx + rr_, cy + rr_), outline=col, width=2)
+        elif k == 2:
+            for a in (-150, -120, -90, -60, -30):
+                x = cx + R * 0.82 * math.cos(a * math.pi / 180)
+                y = cy + R * 0.82 * math.sin(a * math.pi / 180)
+                im.ellipse((x - 2, y - 2, x + 2, y + 2), fill=col)
+
+    def switch(self, rx, cy, rh, on):
+        w = int(rh * 1.05)
+        h = int(rh * 0.56)
+        x = rx - w
+        y = cy - h / 2
+        bg = OFF
+        if on:
+            bg = ACC
+        self.rr(x, y, x + w, y + h, h / 2, bg)
+        k = h - 6
+        kx = x + 3
+        kc = SUB
+        if on:
+            kx = x + w - 3 - k
+            kc = FG
+        self.img.ellipse((kx, y + 3, kx + k, y + 3 + k), fill=kc)
+
+    def row(self, y, h, label, kind, hlflag, sub=None):
+        W = self.W
+        pad = int(W * 0.04)
+        self.rr(pad, y, W - pad, y + h, h / 2 - 2, CARD, hlflag)
+        ty = y + h / 2 + self.fs(13) / 3
+        if sub:
+            ty = y + h / 2 - 1
+            self.text(pad * 2 + 4, y + h - self.fs(8), sub, SUB, self.fs(9))
+        self.text(pad * 2 + 4, ty, label, FG, self.fs(13))
+        self.switch(W - pad * 2, y + h / 2, h * 0.9, self.flags[kind])
+        self.hit(pad, y, W - pad, y + h, lambda s=self, k=kind: s.do_flag(k))
+
+    def crow(self, y, h, label, key, hlflag):
+        W = self.W
+        pad = int(W * 0.04)
+        self.rr(pad, y, W - pad, y + h, h / 2 - 2, CARD, hlflag)
+        self.text(pad * 2 + 4, y + h / 2 + self.fs(13) / 3, label, FG, self.fs(13))
+        v = u"--"
+        if self.b.connected() or self.known.get(key):
+            v = CHOICES[key][1][self.vals[key]]
+        vx = W - pad * 2 - self.fs(10)
+        self.text(vx - self.tw(v, self.fs(12)), y + h / 2 + self.fs(12) / 3, v, ACC, self.fs(12))
+        self.text(vx + 2, y + h / 2 + self.fs(12) / 3, u">", SUB, self.fs(12))
+        self.hit(pad, y, W - pad, y + h, lambda s=self, k=key: s.do_choice(k))
+
+    def item_row(self, y, h, it, hlflag):
+        if it[0] == "t":
+            self.row(y, h, it[2], it[1], hlflag, it[3])
+        else:
+            self.crow(y, h, it[2], it[1], hlflag)
+
+    def paint_list(self, page, y0, y1):
+        items = PAGE_ITEMS[page]
+        W = self.W
+        bh = y1 - y0
+        pad = int(W * 0.04)
+        rh = max(40, int(bh * 0.12))
+        gap = int(bh * 0.018)
+        hhh = self.fs(11) + gap * 2
+        tops = []
+        y = gap
+        for it in items:
+            tops.append(y)
+            if it[0] == "h":
+                y = y + hhh
+            else:
+                y = y + rh + gap
+        total = y + gap
+        view = bh
+        mx = total - view
+        if mx < 0:
+            mx = 0
+        sc = self.scroll[page]
+        if self.keymode:
+            h = self.hl[page]
+            n = -1
+            for i in range(len(items)):
+                if items[i][0] != "h":
+                    n = n + 1
+                    if n == h:
+                        if tops[i] < sc + hhh:
+                            sc = tops[i] - hhh
+                        if tops[i] + rh > sc + view:
+                            sc = tops[i] + rh - view + gap
+        if sc > mx:
+            sc = mx
+        if sc < 0:
+            sc = 0
+        self.scroll[page] = sc
+        n = -1
+        for i in range(len(items)):
+            it = items[i]
+            y = y0 + tops[i] - sc
+            if it[0] == "h":
+                if y + hhh >= y0 and y <= y1:
+                    self.text(pad * 2, y + hhh - gap - 1, it[2], ACC, self.fs(10), 1)
+                continue
+            n = n + 1
+            if y + rh < y0 or y > y1:
+                continue
+            self.item_row(y, rh, it, self.keymode and self.hl[page] == n)
+        if mx > 0:
+            bx = W - 4
+            bt = y0 + int(bh * sc / total)
+            bb = y0 + int(bh * (sc + view) / total)
+            self.img.rectangle((bx - 1, bt, bx + 1, bb), fill=OFF)
+
     def paint_home(self, y0, y1):
         im = self.img
         W = self.W
         bh = y1 - y0
+        pad = int(W * 0.04)
         con = self.b.connected()
-        cy = y0 + int(bh * 0.22)
-        r = int(min(W * 0.19, bh * 0.13))
+        cy = y0 + int(bh * 0.125)
+        r = int(min(W * 0.13, bh * 0.085))
         rw = max(4, int(r * 0.16))
         names = [u"L", u"R"]
         for i in range(2):
@@ -522,7 +787,7 @@ class App:
                     col = RED
             self.ring(cx, cy, r, rw, p, col)
             self.bud(cx, cy, r, i)
-            self.ctext(cx - r * 2, cx + r * 2, cy + r + self.fs(16), t, FG, self.fs(14), 1)
+            self.ctext(cx - r * 2, cx + r * 2, cy + r + self.fs(14), t, FG, self.fs(13), 1)
         c = self.b.info["c"]
         if c == 0:
             c = -1
@@ -533,35 +798,44 @@ class App:
             t = t + u"  -  Connected"
         else:
             t = t + u"  -  Offline"
-        self.ctext(0, W, cy + r + self.fs(16) + self.fs(18), t, SUB, self.fs(11))
-        # noise dial
-        R = int(min(W * 0.30, bh * 0.17))
-        dcx = W / 2
-        dcy = y0 + int(bh * 0.67)
-        nc = self.b.info["nc"]
-        fill = ACC
-        tc = ONACC
-        l1 = u"NOISE"
-        l2 = u"--"
-        l3 = u"tap to cycle"
-        for k in range(3):
-            if CHIPS[k] == nc:
-                l2 = CHIP_NAMES[k]
-                l3 = u"tap: " + self.nc_next_name()
+        self.ctext(0, W, cy + r + self.fs(14) + self.fs(15), t, SUB, self.fs(10))
+        # noise card
+        cy0 = y0 + int(bh * 0.35)
+        ch = int(bh * 0.24)
+        self.rr(pad, cy0, W - pad, cy0 + ch, 26, CARD, self.keymode and self.hl[0] == 0)
         if not con:
-            fill = OFF
-            tc = FG
-            l1 = u"OFFLINE"
-            l2 = u"Connect"
-            l3 = u"tap to connect"
-        im.ellipse((dcx - R, dcy - R, dcx + R, dcy + R), fill=fill)
-        self.ctext(dcx - R, dcx + R, dcy - R / 3, l1, tc, self.fs(10), 1)
-        self.ctext(dcx - R, dcx + R, dcy + R / 8, l2, tc, self.fs(18), 1)
-        self.ctext(dcx - R, dcx + R, dcy + R / 2, l3, tc, self.fs(9))
-        if self.keymode:
-            im.ellipse((dcx - R - 3, dcy - R - 3, dcx + R + 3, dcy + R + 3), outline=FG, width=2)
-        self.hit(dcx - R, dcy - R, dcx + R, dcy + R, self.do_noise)
-        self.ctext(0, W, dcy + R + self.fs(15), u"ANC > Ambient > Off", SUB, self.fs(10))
+            self.ctext(pad, W - pad, cy0 + ch * 0.36, u"Buds not connected", FG, self.fs(14), 1)
+            bx1 = pad * 3
+            bx2 = W - pad * 3
+            by1 = cy0 + int(ch * 0.5)
+            by2 = cy0 + ch - int(ch * 0.14)
+            self.rr(bx1, by1, bx2, by2, (by2 - by1) / 2, ACC)
+            self.ctext(bx1, bx2, (by1 + by2) / 2 + self.fs(14) / 3, u"Connect", ONACC, self.fs(14), 1)
+            self.hit(pad, cy0, W - pad, cy0 + ch, self.do_noise)
+        else:
+            nr = int(min(ch * 0.27, W * 0.075))
+            ny = cy0 + int(ch * 0.40)
+            xs = [pad + int((W - pad * 2) * 0.17), W / 2, W - pad - int((W - pad * 2) * 0.17)]
+            im.line((xs[0], ny, xs[2], ny), outline=OFF, width=4)
+            nc = self.b.info["nc"]
+            for k in range(3):
+                sel = (CHIPS[k] == nc)
+                fill = OFF
+                gc = SUB
+                lc = SUB
+                if sel:
+                    fill = ACC
+                    gc = ONACC
+                    lc = ACC
+                im.ellipse((xs[k] - nr, ny - nr, xs[k] + nr, ny + nr), fill=fill)
+                self.glyph(k, xs[k], ny, nr, gc, fill)
+                self.ctext(xs[k] - nr * 2, xs[k] + nr * 2, ny + nr + self.fs(14), CHIP_NAMES[k], lc, self.fs(11), sel)
+                self.hit(xs[k] - nr - 14, cy0, xs[k] + nr + 14, cy0 + ch, lambda s=self, k=k: s.set_noise(k))
+        # toggles
+        ry = cy0 + ch + int(bh * 0.025)
+        rh = int(bh * 0.095)
+        for j in range(len(HOME_ITEMS)):
+            self.item_row(ry + j * (rh + int(bh * 0.02)), rh, HOME_ITEMS[j], self.keymode and self.hl[0] == 1 + j)
         if self.msg:
             self.ctext(0, W, y1 - 4, self.msg, AMBER, self.fs(11))
 
@@ -578,94 +852,86 @@ class App:
         bh = y1 - y0
         pad = int(W * 0.04)
         tw_ = (W - pad * 3) / 2
-        th = int(bh * 0.14)
+        th = int(bh * 0.15)
+        gap = int(bh * 0.025)
         for i in range(6):
             x = pad + (i % 2) * (tw_ + pad)
-            y = y0 + pad + (i / 2) * (th + pad)
+            y = y0 + gap + (i / 2) * (th + gap)
             sel = (i == self.eq)
             bg = CARD
             tc = FG
+            sc = SUB
             if sel:
                 bg = ACC
                 tc = ONACC
-            im.rectangle((x, y, x + tw_, y + th), fill=bg)
-            if self.keymode and self.hl[1] == i:
-                im.rectangle((x, y, x + tw_, y + th), outline=FG, width=2)
-            self.text(x + pad, y + th - pad, EQ_NAMES[i], tc, self.fs(12), 1)
+                sc = ONACC
+            self.rr(x, y, x + tw_, y + th, 18, bg, self.keymode and self.hl[1] == i)
+            self.text(x + pad + 2, y + th * 0.45, EQ_NAMES[i], tc, self.fs(13), 1)
+            self.text(x + pad + 2, y + th * 0.82, EQ_SUBS[i], sc, self.fs(10))
             self.hit(x, y, x + tw_, y + th, lambda s=self, i=i: s.do_eq(i))
-        ty = y0 + pad + 3 * (th + pad)
+        ty = y0 + gap + 3 * (th + gap) + gap
         rh = int(bh * 0.1)
-        for j in range(2):
-            kind = TOGGLES[j][0]
-            y = ty + j * (rh + pad / 2)
-            im.rectangle((pad, y, W - pad, y + rh), fill=CARD)
-            if self.keymode and self.hl[1] == 6 + j:
-                im.rectangle((pad, y, W - pad, y + rh), outline=FG, width=2)
-            self.text(pad * 2, y + rh / 2 + self.fs(13) / 3, TOGGLES[j][1], FG, self.fs(13))
-            self.switch(W - pad * 2, y + rh / 2, rh, self.flags[kind])
-            self.hit(pad, y, W - pad, y + rh, lambda s=self, k=kind: s.do_flag(k))
-
-    def switch(self, rx, cy, rh, on):
-        im = self.img
-        w = int(rh * 1.0)
-        h = int(rh * 0.5)
-        x = rx - w
-        y = cy - h / 2
-        bg = OFF
-        if on:
-            bg = ACC
-        im.rectangle((x, y, x + w, y + h), fill=bg)
-        k = h - 4
-        if on:
-            im.rectangle((x + w - k - 2, y + 2, x + w - 2, y + 2 + k), fill=FG)
-        else:
-            im.rectangle((x + 2, y + 2, x + 2 + k, y + 2 + k), fill=SUB)
+        for j in range(len(EQ_ITEMS)):
+            self.item_row(ty + j * (rh + gap), rh, EQ_ITEMS[j], self.keymode and self.hl[1] == 6 + j)
 
     def paint_find(self, y0, y1):
         im = self.img
         W = self.W
         bh = y1 - y0
-        pad = int(W * 0.04)
-        R = int(min(W * 0.30, bh * 0.19))
+        R = int(min(W * 0.22, bh * 0.15))
         cx = W / 2
-        cy = y0 + int(bh * 0.28)
-        im.ellipse((cx - R - R / 4, cy - R - R / 4, cx + R + R / 4, cy + R + R / 4), outline=LINE, width=2)
-        im.ellipse((cx - R, cy - R, cx + R, cy + R), fill=ACC)
+        cy = y0 + int(bh * 0.21)
+        col = ACC
+        if self.ringing:
+            col = RED
+        im.ellipse((cx - R - R / 5, cy - R - R / 5, cx + R + R / 5, cy + R + R / 5), outline=LINE, width=3)
+        im.ellipse((cx - R, cy - R, cx + R, cy + R), fill=col)
         t = u"START"
         if self.ringing:
             t = u"STOP"
-        self.ctext(cx - R, cx + R, cy + self.fs(20) / 3, t, ONACC, self.fs(20), 1)
+        self.ctext(cx - R, cx + R, cy + self.fs(18) / 3, t, ONACC, self.fs(18), 1)
         if self.keymode and self.hl[2] == 0:
             im.ellipse((cx - R - R / 3, cy - R - R / 3, cx + R + R / 3, cy + R + R / 3), outline=FG, width=2)
         self.hit(cx - R, cy - R, cx + R, cy + R, self.do_find)
         st = u"Tap to ring both buds"
         if self.ringing:
             st = u"Ringing both buds"
-        ty = cy + R + R / 4 + self.fs(18)
-        self.ctext(0, W, ty, st, FG, self.fs(14), 1)
-        self.ctext(0, W, ty + self.fs(16), u"Take the buds out of your ears", SUB, self.fs(10))
-        self.ctext(0, W, ty + self.fs(28), u"first. It is loud.", SUB, self.fs(10))
-        pw = (W - pad * 3) / 2
-        ph = int(bh * 0.085)
-        py = y0 + int(bh * 0.72)
+        ty = cy + R + R / 5 + self.fs(16)
+        self.ctext(0, W, ty, st, FG, self.fs(13), 1)
+        self.ctext(0, W, ty + self.fs(14), u"Take the buds out of your ears first. It is loud.", SUB, self.fs(9))
+
+    def paint_guide(self, y0, y1):
+        im = self.img
+        W = self.W
+        bh = y1 - y0
+        pad = int(W * 0.04)
+        self.ctext(0, W, y0 + int(bh * 0.07), u"Pair your buds first", FG, self.fs(16), 1)
+        steps = [(u"Open the case, hold the touchpad", u"until the light blinks"),
+                 (u"Pair the buds in the phone", u"Bluetooth settings"),
+                 (u"Connect them as audio,", u"then come back here")]
+        sh = int(bh * 0.15)
+        sy = y0 + int(bh * 0.13)
         for i in range(3):
-            kind = PILLS[i][0]
-            x = pad + (i % 2) * (pw + pad)
-            y = py + (i / 2) * (ph + pad)
-            bg = OFF
-            tc = FG
-            if self.flags[kind]:
-                bg = ACC
-                tc = ONACC
-            im.rectangle((x, y, x + pw, y + ph), fill=bg)
-            if self.keymode and self.hl[2] == 1 + i:
-                im.rectangle((x, y, x + pw, y + ph), outline=FG, width=2)
-            self.ctext(x, x + pw, y + ph / 2 + self.fs(11) / 3, PILLS[i][1], tc, self.fs(11), 1)
-            self.hit(x, y, x + pw, y + ph, lambda s=self, k=kind: s.do_flag(k))
+            y = sy + i * (sh + int(bh * 0.025))
+            self.rr(pad, y, W - pad, y + sh, 20, CARD)
+            nr = int(sh * 0.3)
+            im.ellipse((pad * 2, y + sh / 2 - nr, pad * 2 + nr * 2, y + sh / 2 + nr), fill=ACC)
+            self.ctext(pad * 2, pad * 2 + nr * 2, y + sh / 2 + self.fs(13) / 3, u"%d" % (i + 1), ONACC, self.fs(13), 1)
+            self.text(pad * 3 + nr * 2, y + sh / 2 - 2, steps[i][0], FG, self.fs(11))
+            self.text(pad * 3 + nr * 2, y + sh / 2 + self.fs(11), steps[i][1], SUB, self.fs(10))
+        by1 = sy + 3 * (sh + int(bh * 0.025)) + int(bh * 0.01)
+        by2 = by1 + int(bh * 0.1)
+        self.rr(pad, by1, W - pad, by2, (by2 - by1) / 2, ACC)
+        self.ctext(pad, W - pad, (by1 + by2) / 2 + self.fs(14) / 3, u"Open Bluetooth settings", ONACC, self.fs(14), 1)
+        self.hit(pad, by1, W - pad, by2, self.defer_bt)
+        self.ctext(0, W, by2 + self.fs(20), u"This app finds the buds by itself", SUB, self.fs(10))
+        self.ctext(0, W, by2 + self.fs(20) + self.fs(13), u"and connects when you return.", SUB, self.fs(10))
+        if self.msg:
+            self.ctext(0, W, y1 - 4, self.msg, AMBER, self.fs(11))
 
     def paint_pick(self):
         im = self.img
-        W, H = self.canvas.size
+        W, H = self.csize()
         title, items, idx, cur = self.pick
         im.rectangle((0, 0, W, H), fill=(8, 8, 12))
         im.rectangle((0, 0, W, 30), fill=HEAD)
@@ -705,6 +971,8 @@ class App:
             return
         if t != K_DOWN and t != K_UP and t != K_DRAG:
             return
+        if DEBUG_EV and t != K_DRAG:
+            log("ev %s %s busy=%s p0=%s" % (str(t), str(ev.get("pos")), str(self.busy), str(self.p0)))
         try:
             p = ev["pos"]
         except:
@@ -714,8 +982,19 @@ class App:
         if t == K_DOWN:
             self.p0 = p
             self.p1 = p
+            self.dragged = 0
+            self.lasty = p[1]
         elif t == K_DRAG:
             self.p1 = p
+            if self.page in LIST_PAGES and not self.guide and self.p0 is not None and not self.busy:
+                tdx = abs(p[0] - self.p0[0])
+                tdy = abs(p[1] - self.p0[1])
+                if self.dragged or (tdy > self.W / 25 and tdy > tdx):
+                    self.dragged = 1
+                    self.scroll[self.page] = self.scroll[self.page] - (p[1] - self.lasty)
+                    self.keymode = 0
+                    self.redraw()
+            self.lasty = p[1]
         else:
             if self.p0 is None or self.busy:
                 self.p0 = None
@@ -724,18 +1003,22 @@ class App:
             dx = p[0] - self.p0[0]
             dy = p[1] - self.p0[1]
             self.p0 = None
+            if self.dragged:
+                self.dragged = 0
+                return
             if abs(dx) > self.W / 5 and abs(dx) > abs(dy):
                 if dx < 0:
-                    self.goto((self.page + 1) % 3)
+                    self.goto((self.page + 1) % NP)
                 else:
-                    self.goto((self.page + 2) % 3)
+                    self.goto((self.page + NP - 1) % NP)
             elif abs(dx) < self.W / 12 and abs(dy) < self.W / 12:
                 self.tap(p[0], p[1])
 
     def tap(self, x, y):
         if self.pick:
             return
-        for h in self.hits:
+        for k in range(len(self.hits) - 1, -1, -1):
+            h = self.hits[k]
             if x >= h[0] and x <= h[2] and y >= h[1] and y <= h[3]:
                 self.defer(h[4])
                 return
@@ -746,9 +1029,9 @@ class App:
 
     def overflow(self):
         names = [u"Connect", u"Refresh battery", u"Set up new buds", u"Pair with buds",
-                 u"Forget buds", u"Buds address", u"RFCOMM channel", u"About"]
+                 u"Forget buds", u"Buds address", u"RFCOMM channel", u"About", u"Exit"]
         fns = [self.connect, self.refresh, self.setup_menu, self.pair_now,
-               self.forget, self.set_addr, self.set_chan, self.about]
+               self.forget, self.set_addr, self.set_chan, self.about, self.quit]
         was = self.busy
         self.busy = 1
         i = appuifw.popup_menu(names, u"Buds")
@@ -764,7 +1047,7 @@ class App:
                 self.pick = None
                 self.redraw()
             return
-        self.page = (self.page + d + 3) % 3
+        self.page = (self.page + d + NP) % NP
         self.redraw()
 
     def key_move(self, d):
@@ -774,7 +1057,7 @@ class App:
             self.pick = (t, it, (i + d + len(it)) % len(it), c)
             self.redraw()
             return
-        n = [1, 8, 4][self.page]
+        n = [4, 8, len(acts(2)), len(acts(3)), 1][self.page]
         self.hl[self.page] = (self.hl[self.page] + d + n) % n
         self.redraw()
 
@@ -790,16 +1073,19 @@ class App:
             return
         h = self.hl[self.page]
         if self.page == 0:
-            self.do_noise()
+            if h == 0:
+                self.do_noise()
+            else:
+                self.activate(HOME_ITEMS[h - 1])
         elif self.page == 1:
             if h < 6:
                 self.do_eq(h)
             else:
-                self.do_flag(TOGGLES[h - 6][0])
-        elif h == 0:
+                self.activate(EQ_ITEMS[h - 6])
+        elif self.page == 4:
             self.do_find()
         else:
-            self.do_flag(PILLS[h - 1][0])
+            self.activate(acts(self.page)[h])
 
     # ---- actions ----
     def note(self, t):
@@ -844,29 +1130,133 @@ class App:
             self.b.send(MSG_FIND_OFF)
         self.after_send()
 
+    def b01(self, v):
+        if v:
+            return 1
+        return 0
+
+    def activate(self, it):
+        if it[0] == "t":
+            self.do_flag(it[1])
+        else:
+            self.do_choice(it[1])
+
+    def send_touch(self):
+        f = self.flags
+        pl = ""
+        for k in ("touch", "tap", "dbl", "tpl", "hold", "dcall", "hcall"):
+            pl = pl + chr(self.b01(f[k]))
+        self.b.send(MSG_LOCK, pl)
+
     def do_flag(self, kind):
         if not self.need():
             return
         v = not self.flags[kind]
         self.flags[kind] = v
-        n = 0
-        if v:
-            n = 1
+        n = self.b01(v)
         try:
-            if kind == "touch":
-                self.b.send(MSG_LOCK, chr(n) + chr(n) * 6)
+            if kind in ("touch", "tap", "dbl", "tpl", "hold", "dcall", "hcall"):
+                self.send_touch()
             elif kind == "voice":
                 self.b.send(MSG_VOICE, chr(n))
             elif kind == "seamless":
-                self.b.send(MSG_SEAMLESS, chr(n))
+                self.b.send(MSG_SEAMLESS, chr(1 - n))
             elif kind == "dtap":
                 self.b.send(MSG_DTAP, chr(n))
             elif kind == "amp":
                 self.b.send(MSG_AMPLIFY, chr(n))
+            elif kind == "anc1":
+                self.b.send(MSG_ANC1, chr(n))
+            elif kind == "callp":
+                self.b.send(MSG_CALLPATH, chr(1 - n))
+            elif kind == "side":
+                self.b.send(MSG_SIDETONE, chr(n))
+            elif kind == "sync":
+                self.b.send(MSG_SYNC, chr(n))
         except:
             import sys
             log("flag error %s" % str(sys.exc_info()[1]))
         self.after_send()
+
+    def do_choice(self, key):
+        if not self.need():
+            return
+        title, items = CHOICES[key]
+        cur = self.vals[key]
+        self.show_pick(title, items, cur, cur, lambda i, s=self, k=key: s.set_choice(k, i))
+
+    def set_choice(self, key, i):
+        self.vals[key] = i
+        self.known[key] = 1
+        try:
+            if key == "nrl":
+                self.b.send(MSG_NR_LEVEL, chr(i))
+            elif key == "amb":
+                self.b.send(MSG_AMB_VOL, chr(i))
+            elif key == "vdur":
+                self.b.send(MSG_VDUR, chr(i))
+            elif key == "optl" or key == "optr":
+                self.b.send(MSG_TOUCHOPT, chr(OPT_WIRE[self.vals["optl"]]) + chr(OPT_WIRE[self.vals["optr"]]))
+            elif key == "cycl" or key == "cycr":
+                pl = ""
+                for c in CYC_WIRE[self.vals["cycl"]] + CYC_WIRE[self.vals["cycr"]]:
+                    pl = pl + chr(c)
+                self.b.send(MSG_HOLD_CYCLE, pl)
+        except:
+            import sys
+            log("choice error %s" % str(sys.exc_info()[1]))
+        self.after_send()
+
+    def sync(self):
+        # copy what the buds reported into the switches and choices
+        i = self.b.info
+        if i["ver"] == self.sver:
+            return
+        self.sver = i["ver"]
+        f = self.flags
+        tb = i["tb"]
+        if tb >= 0:
+            f["touch"] = (tb & 128) != 0
+            f["tap"] = (tb & 8) != 0
+            f["dbl"] = (tb & 4) != 0
+            f["tpl"] = (tb & 2) != 0
+            f["hold"] = (tb & 1) != 0
+            f["dcall"] = (tb & 16) != 0
+            f["hcall"] = (tb & 32) != 0
+        for pair in (("seam", "seamless"), ("voice", "voice"), ("anc1", "anc1"), ("dtap", "dtap"),
+                     ("side", "side"), ("callp", "callp"), ("sync", "sync")):
+            if i.has_key(pair[0]):
+                f[pair[1]] = i[pair[0]]
+        v = self.vals
+        if i.has_key("nrl"):
+            v["nrl"] = min(1, i["nrl"])
+            v["amb"] = min(3, i["amb"])
+            self.known["nrl"] = 1
+            self.known["amb"] = 1
+        if i.has_key("vdur"):
+            v["vdur"] = min(2, i["vdur"])
+            self.known["vdur"] = 1
+        for pair in (("optl", "optl"), ("optr", "optr")):
+            if i.has_key(pair[0]):
+                for k in range(len(OPT_WIRE)):
+                    if OPT_WIRE[k] == i[pair[0]]:
+                        v[pair[1]] = k
+                        self.known[pair[1]] = 1
+        for pair in (("cycl", "cycl"), ("cycr", "cycr")):
+            if i.has_key(pair[0]):
+                b = i[pair[0]]
+                k = -1
+                if b == 5:
+                    k = 0
+                elif b == 6:
+                    k = 1
+                elif b == 3:
+                    k = 2
+                if k >= 0:
+                    v[pair[1]] = k
+                    self.known[pair[1]] = 1
+        if i["eq"] >= 1 and i["eq"] <= 6:
+            self.eq = i["eq"] - 1
 
     def show_pick(self, title, items, idx, cur, cb):
         if TOUCH:
@@ -889,30 +1279,21 @@ class App:
         self.b.info["nc"] = CHIPS[k]
         self.after_send()
 
-    def touch_row(self, i):
-        kind = self.rows[i][0]
-        if not self.need():
-            return
-        if kind == "eq":
-            self.show_pick(u"Equalizer", EQ_NAMES, self.eq, self.eq, self.do_eq)
-        elif kind == "find":
-            self.do_find()
-        else:
-            self.do_flag(kind)
-
     def connect(self):
         try:
             self.busy = 1
             self.b.close()
             if self.b.addr is None:
-                self.set_addr()
+                self.auto_addr()
             if self.b.addr is None:
+                self.guide = 1
                 self.busy = 0
+                self.redraw()
                 return
             self.note(u"Connecting...")
             if not self.b.connect(self.note):
                 if self.b.not_paired:
-                    self.msg = u"Not paired: Options > Set up buds"
+                    self.msg = u"Buds not found. Options > Set up new buds"
                 else:
                     self.msg = u"No reply. Buds in ears? Channel?"
             else:
@@ -983,9 +1364,50 @@ class App:
         self.busy = 0
         self.redraw()
 
+    def find_paired(self):
+        # address of a paired Galaxy Buds in the phone's Bluetooth list, or None
+        if btscan is None or not hasattr(btscan, "paired"):
+            return None
+        try:
+            pl = btscan.paired()
+            log("paired list %s" % str(pl))
+            for d in pl:
+                n = d[1].lower()
+                if n.find(u"bud") >= 0 or n.find(u"galaxy") >= 0:
+                    return str(d[0])
+            for d in pl:
+                # no name in the registry view: audio/video major device class (4)
+                if len(d) > 2 and ((d[2] >> 8) & 31) == 4:
+                    return str(d[0])
+        except:
+            import sys
+            log("paired() err %s" % str(sys.exc_info()[1]))
+        return None
+
+    def auto_addr(self):
+        a = self.find_paired()
+        if a:
+            log("auto address %s" % a)
+            self.b.addr = a
+            self.b.save_cfg()
+            self.guide = 0
+        return a
+
+    def defer_bt(self):
+        try:
+            e32.start_exe(u"Z:\\sys\\bin\\gsapp.exe", u"")
+        except:
+            import sys
+            log("open settings err %s" % str(sys.exc_info()[1]))
+            self.msg = u"Open Settings > Connectivity > Bluetooth"
+            self.redraw()
+
     def setup_menu(self):
-        self.found_once = 0
-        self.setup()
+        # guide first; the old scan-and-pair flow stays as "Pair with buds"
+        self.b.close()
+        self.guide = 1
+        self.msg = u""
+        self.redraw()
 
     def setup(self):
         if self.found_once == 0:
@@ -1082,15 +1504,18 @@ class App:
         if self.b.connected() and not self.busy and not self.pick:
             if not self.b.paired():
                 self.b.close()
-                self.msg = u"Not paired: Options > Set up buds"
+                self.msg = u"Buds not found. Options > Set up new buds"
                 self.redraw()
-        if not self.b.connected() and self.b.addr and not self.pick and not self.busy:
+        if self.guide and not self.busy:
+            if self.auto_addr():
+                self.redraw()
+        if not self.b.connected() and self.b.addr and not self.pick and not self.busy and not self.guide:
             self.busy = 1
             try:
                 if self.b.connect(self.note):
                     self.msg = u""
                 elif self.b.not_paired:
-                    self.msg = u"Not paired: Options > Set up buds"
+                    self.msg = u"Buds not found. Options > Set up new buds"
                 else:
                     self.msg = u"Waiting for buds..."
             except:
@@ -1102,8 +1527,16 @@ class App:
     def run(self):
         self.redraw()
         e32.ao_sleep(0.2)
-        if not self.b.addr:
-            self.setup()
+        try:
+            appuifw.app.screen = "large"
+            appuifw.app.body = self.canvas
+        except:
+            pass
+        e32.ao_sleep(0.3)
+        self.redraw()
+        if not self.b.addr and not self.auto_addr():
+            self.guide = 1
+            self.redraw()
         self.timer.after(1, self.tick)
         self.lock.wait()
 
