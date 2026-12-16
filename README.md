@@ -41,7 +41,7 @@ Menu (Options, and the header overflow on touch): Connect, Refresh battery, Set 
 
 ## Install
 
-Grab the `.sis` files from the [releases page](https://github.com/manojanasuri16/RetroBuds/releases). Versions: PyS60 app 0.11.1, native 808 app 0.1.3.
+Grab the `.sis` files from the [releases page](https://github.com/RetroSym/RetroBuds/releases). Versions: PyS60 app 0.11.1, native 808 app 0.1.3.
 
 - Standard build (`pys60/build_sis.sh`, `GalaxyBudsManager.sis` in `pys60/dist/`): needs the **Python for S60 1.4.5** runtime. Used on N79/N82.
 - PyS60 2.0 build (`RUNTIME=2.0`, `GalaxyBudsManager_pys60_2.sis`): needs the **PyS60 2.0** runtime and the touch events it provides. Untested on hardware.
