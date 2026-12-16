@@ -77,6 +77,10 @@ native/build25.sh               # kf_btscan.pyd -> native/out25 (symbian-s60v3-t
 - Reading from the buds uses blocking recv right after a send; non-blocking recv returned no data on the phone.
 - Self-signed installs allow only LocalServices, NetworkServices, ReadUserData, WriteUserData, UserEnvironment and Location.
 
+## Credit
+
+If you build on this, a link back to this repository is appreciated.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
